@@ -10,7 +10,7 @@ from typing import Any
 
 from playwright.async_api import Page
 
-from autodouyin import random_delay
+from autodouyin import ensure_comment_access, random_delay
 
 from .browser_comment_index import _FIND_COMMENT_SCROLLER_JS, _wait_comment_panel_ready
 from .browser_reply import (
@@ -52,14 +52,23 @@ _EXTRACT_ALL_COMMENTS_JS = """
         }
         if (!useful.length) return null;
 
-        let nickname = useful[0] || '';
-        let text = useful.slice(1).join(' ').replace(/^回复\\s*/, '').trim();
+        let nickname = '';
+        let text = '';
+        if (useful.length === 1) {
+            text = useful[0];
+        } else {
+            nickname = useful[0] || '';
+            text = useful.slice(1).join(' ').replace(/^回复\\s*/, '').trim();
+        }
         text = text.replace(/\\s*(回复|分享)\\s*\\d*\\s*$/, '').trim();
         if (!text) {
             if (nickname.length > 40) {
                 text = nickname;
                 nickname = '';
             } else if (isReply && nickname) {
+                text = nickname;
+                nickname = '';
+            } else if (nickname) {
                 text = nickname;
                 nickname = '';
             } else {
@@ -73,16 +82,23 @@ _EXTRACT_ALL_COMMENTS_JS = """
         };
     };
 
-    const pushRow = (out, seen, row, domIndex) => {
+    const pushRow = (out, seen, row, domIndex, domIndexTop) => {
         const key = `${row.nickname}|||${row.text}|||${row.isReply ? '1' : '0'}`;
-        if (seen.has(key)) return domIndex;
+        if (seen.has(key)) return { domIndex, domIndexTop };
         seen.add(key);
-        out.push({ ...row, domIndex });
-        return domIndex + 1;
+        out.push({
+            ...row,
+            domIndex,
+            domIndexTop: row.isReply ? -1 : domIndexTop,
+        });
+        return {
+            domIndex: domIndex + 1,
+            domIndexTop: row.isReply ? domIndexTop : domIndexTop + 1,
+        };
     };
 
     const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
-    const subSel = '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"], [class*="SubComment"]';
+    const legacySubSel = '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"], [class*="SubComment"]';
 
     const isTopLevel = (el) => {
         let p = el.parentElement;
@@ -93,19 +109,42 @@ _EXTRACT_ALL_COMMENTS_JS = """
         return true;
     };
 
+    const collectSubs = (top) => {
+        const subs = [];
+        const seen = new Set();
+        for (const el of top.querySelectorAll(topSel)) {
+            if (el === top || isTopLevel(el) || !el.offsetParent || seen.has(el)) continue;
+            seen.add(el);
+            subs.push(el);
+        }
+        for (const el of top.querySelectorAll(legacySubSel)) {
+            if (!el.offsetParent || el === top || seen.has(el)) continue;
+            seen.add(el);
+            subs.push(el);
+        }
+        return subs;
+    };
+
     const out = [];
     const seen = new Set();
     let domIndex = 0;
+    let domIndexTop = 0;
     const tops = [...document.querySelectorAll(topSel)].filter(isTopLevel);
     for (const top of tops) {
         if (!top.offsetParent) continue;
         const row = parseRow(top, false);
-        if (row) domIndex = pushRow(out, seen, row, domIndex);
-
-        for (const sub of top.querySelectorAll(subSel)) {
-            if (!sub.offsetParent || sub === top) continue;
+        if (row) {
+            const next = pushRow(out, seen, row, domIndex, domIndexTop);
+            domIndex = next.domIndex;
+            domIndexTop = next.domIndexTop;
+        }
+        for (const sub of collectSubs(top)) {
             const subRow = parseRow(sub, true);
-            if (subRow) domIndex = pushRow(out, seen, subRow, domIndex);
+            if (subRow) {
+                const next = pushRow(out, seen, subRow, domIndex, domIndexTop);
+                domIndex = next.domIndex;
+                domIndexTop = next.domIndexTop;
+            }
         }
     }
     return out;
@@ -124,9 +163,12 @@ _COUNT_DOM_COMMENTS_JS = """
         return true;
     };
     const tops = [...document.querySelectorAll(topSel)].filter(isTopLevel);
-    const subs = document.querySelectorAll(
+    let subs = document.querySelectorAll(
         '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"], [class*="SubComment"]'
     );
+    if (!subs.length) {
+        subs = [...document.querySelectorAll(topSel)].filter((el) => !isTopLevel(el));
+    }
     const expandBtns = [...document.querySelectorAll('span, div, button, p')].filter((el) => {
         if (!el.offsetParent) return false;
         const t = (el.innerText || '').replace(/\\s+/g, '');
@@ -182,6 +224,14 @@ def _row_to_comment(
         return None
     is_reply = bool(row.get("isReply"))
     dom_index = int(row.get("domIndex", list_index))
+    dom_index_top = row.get("domIndexTop")
+    if dom_index_top is not None:
+        try:
+            dom_index_top = int(dom_index_top)
+        except (TypeError, ValueError):
+            dom_index_top = dom_index if not is_reply else None
+    elif not is_reply:
+        dom_index_top = dom_index
     return {
         "cid": _make_dom_cid(work_id, nick, text, is_reply),
         "parent_cid": "" if is_reply else "0",
@@ -201,6 +251,7 @@ def _row_to_comment(
         "is_hot": False,
         "list_index": list_index,
         "dom_index": dom_index,
+        "dom_index_top": dom_index_top if not is_reply else None,
         "scroll_top": scroll_top,
         "source": "browser_dom",
     }
@@ -226,6 +277,7 @@ async def prepare_video_comment_page(
     if not await _wait_comment_panel_ready(page, timeout_ms=15000):
         print("  评论区未加载")
         return False
+    await ensure_comment_access(page, page.context)
     if hydrate:
         from douyin_scraper.browser_comment_index import hydrate_comment_list
 
@@ -347,11 +399,22 @@ async def iter_video_comments(
         else:
             stable = 0
         if stable >= _STABLE_ROUNDS and rnd + 1 >= _MIN_SCROLL_ROUNDS:
-            print(
-                f"  评论增长已稳定 {stable} 轮（已滚 {rnd + 1} 轮），进入收尾扫描…",
-                flush=True,
-            )
-            break
+            dom_stats = await page.evaluate(_COUNT_DOM_COMMENTS_JS)
+            visible_tops = int((dom_stats or {}).get("visibleTops") or 0)
+            parsed_tops = sum(1 for c in seen_keys if c.endswith("|||0"))
+            if visible_tops > 0 and parsed_tops < int(visible_tops * 0.9):
+                if rnd % 4 == 3:
+                    print(
+                        f"  DOM 一级 {visible_tops} 条，已解析约 {parsed_tops} 条，继续滚动…",
+                        flush=True,
+                    )
+                stable = max(0, stable - 2)
+            else:
+                print(
+                    f"  评论增长已稳定 {stable} 轮（已滚 {rnd + 1} 轮），进入收尾扫描…",
+                    flush=True,
+                )
+                break
 
     if should_stop and should_stop():
         return

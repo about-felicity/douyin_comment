@@ -67,14 +67,9 @@ class DouyinScraper:
         self.cookie_file = Path(cookie_file) if cookie_file else None
         self.cookies = load_cookies(cookie_file)
         self._session_cache: tuple[str, str, str] | None = None
+        self._init_base_headers()
 
-    def reload_cookies(self, cookie_file: Path | str | None = None) -> None:
-        """浏览器重新登录后，从磁盘刷新 Cookie 并清空会话缓存。"""
-        path = Path(cookie_file) if cookie_file else self.cookie_file
-        if path and path.exists():
-            self.cookie_file = path
-            self.cookies = load_cookies(path)
-        self._session_cache = None
+    def _init_base_headers(self) -> None:
         self._base_headers = {
             "sec-ch-ua": '"Google Chrome";v="123", "Not:A-Brand";v="8", "Chromium";v="123"',
             "Accept": "application/json, text/plain, */*",
@@ -86,6 +81,15 @@ class DouyinScraper:
             "Sec-Fetch-Dest": "empty",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         }
+
+    def reload_cookies(self, cookie_file: Path | str | None = None) -> None:
+        """浏览器重新登录后，从磁盘刷新 Cookie 并清空会话缓存。"""
+        path = Path(cookie_file) if cookie_file else self.cookie_file
+        if path and path.exists():
+            self.cookie_file = path
+            self.cookies = load_cookies(path)
+        self._session_cache = None
+        self._init_base_headers()
 
     def _verify_fp(self) -> str:
         return self.cookies.get("s_v_web_id") or DEFAULT_VERIFY_FP

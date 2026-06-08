@@ -289,7 +289,7 @@ async def _cmd_pipeline_async(args: argparse.Namespace) -> int:
 
     full_comments = not getattr(args, "no_full_comments", False)
     comment_mode = (
-        "API分页抓全+浏览器定位"
+        "浏览器滚动抓全(展开子回复)+API补全"
         if full_comments
         else f"API(一级上限={args.max_comments or '不限'})"
     )

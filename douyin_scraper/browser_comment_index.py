@@ -12,7 +12,9 @@ from autodouyin import random_delay
 
 from .browser_reply import (
     _FIND_COMMENT_SCROLLER_JS,
+    _build_locate_probes,
     _click_load_more_comments,
+    _compact_for_match,
     _normalize_comment_text,
     _normalize_nickname,
     _nickname_variants,
@@ -21,18 +23,37 @@ from .browser_reply import (
     _video_url,
 )
 
+_TOP_LEVEL_ROWS_JS = """
+() => {
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    return [...document.querySelectorAll(topSel)].filter((el) => el.offsetParent && isTopLevel(el));
+}
+"""
+
 _EXTRACT_COMMENT_ROWS_JS = """
 () => {
     const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-    const rows = [
-        ...document.querySelectorAll(
-            '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]'
-        ),
-    ];
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    const rows = [...document.querySelectorAll(topSel)].filter((el) => el.offsetParent && isTopLevel(el));
     const out = [];
     for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
-        if (!row.offsetParent) continue;
         const fullText = norm(row.innerText || '');
         if (!fullText || fullText.length < 2) continue;
         const lines = fullText.split('\\n').map(norm).filter(Boolean);
@@ -90,8 +111,27 @@ _SCROLL_TO_POSITION_JS = """
         }
     }
     if (!best.el) return false;
-    best.el.scrollTop = Math.max(0, targetTop - 60);
+    best.el.scrollTop = Math.max(0, targetTop - 80);
     best.el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    return true;
+}
+"""
+
+_SCROLL_DOM_INDEX_JS = """
+(domIndex) => {
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    const rows = [...document.querySelectorAll(topSel)].filter((el) => el.offsetParent && isTopLevel(el));
+    const row = rows[domIndex];
+    if (!row) return false;
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
     return true;
 }
 """
@@ -107,34 +147,39 @@ def _row_matches_comment(comment: dict, row: dict) -> bool:
     row_nick = _normalize_nickname(row.get("nickname", ""))
     row_text = _normalize_comment_text(row.get("text", "")) or row.get("text", "")
     full = row.get("fullText", "") or ""
+    hay = _compact_for_match(row_text) + _compact_for_match(full)
 
     if nick:
         variants = _nickname_variants(nick) or [nick]
-        hay_full = row_nick + full
-        if not any(v and (v == row_nick or v in hay_full) for v in variants):
+        nick_ok = any(
+            v == row_nick
+            or _compact_for_match(v) == _compact_for_match(row_nick)
+            or (v and _compact_for_match(v) in hay)
+            for v in variants
+            if v
+        )
+        if not nick_ok:
             return False
 
-    if not text:
-        return bool(nick)
-
-    probes = []
-    for size in (40, 28, 18, 12):
-        if len(text) >= size:
-            probes.append(_compact(text[:size]))
-    if not probes:
-        probes.append(_compact(text))
-
-    hay = _compact(row_text) + _compact(full)
-    return any(p and p in hay for p in probes)
+    probes = _build_locate_probes(nick, text)
+    body_probes = [p for p in probes if p != nick and len(p) >= 4]
+    if body_probes:
+        return any(_compact_for_match(p) in hay for p in body_probes)
+    return bool(nick)
 
 
 _COUNT_VISIBLE_COMMENTS_JS = """
 () => {
-    const tops = [
-        ...document.querySelectorAll(
-            '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]'
-        ),
-    ].filter((el) => el.offsetParent);
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    const tops = [...document.querySelectorAll(topSel)].filter((el) => el.offsetParent && isTopLevel(el));
     const body = (document.body?.innerText || '').replace(/\\s+/g, '');
     const noMore = /暂时没有更多评论/.test(body);
     return { count: tops.length, noMore };
@@ -168,10 +213,16 @@ async def hydrate_comment_list(
             stable += 1
             if stable % 3 == 2:
                 await _click_load_more_comments(page)
-            if stable >= 8 and no_more and count >= 6:
+            if stable >= 10 and no_more and count >= min_top_level:
                 print(f"  评论区已到底，当前可见 {count} 条", flush=True)
                 return count
-            if stable >= 12:
+            if stable >= 10 and no_more and count < min_top_level:
+                print(
+                    f"  评论区疑似未完全加载（仅 {count}/{min_top_level}），"
+                    "请确认已登录",
+                    flush=True,
+                )
+            if stable >= 18:
                 break
         else:
             stable = 0
@@ -202,6 +253,32 @@ async def _wait_comment_panel_ready(page: Page, *, timeout_ms: int = 12000) -> b
     return False
 
 
+def _seed_positions_from_comments(comments: list[dict]) -> dict[str, dict[str, Any]]:
+    """抓取阶段已带 dom_index/scroll_top 时直接复用，避免重复扫描。"""
+    positions: dict[str, dict[str, Any]] = {}
+    for comment in comments:
+        if comment.get("is_reply"):
+            continue
+        cid = str(comment.get("cid", ""))
+        if not cid:
+            continue
+        dom_index = comment.get("dom_index")
+        scroll_top = comment.get("scroll_top")
+        if dom_index is None and scroll_top is None:
+            continue
+        positions[cid] = {
+            "dom_index": (
+                comment.get("dom_index_top")
+                if not comment.get("is_reply")
+                and comment.get("dom_index_top") is not None
+                else dom_index
+            ),
+            "scroll_top": scroll_top,
+            "list_index": comment.get("list_index"),
+        }
+    return positions
+
+
 async def index_video_comment_positions(
     page: Page,
     video_url: str,
@@ -224,12 +301,27 @@ async def index_video_comment_positions(
     if not await _wait_comment_panel_ready(page):
         print("  评论区未加载，跳过位置记录")
         return comments
-    await hydrate_comment_list(page, min_top_level=max(12, min(len(top_level) + 4, 30)))
+    from .browser_reply import _expand_all_reply_threads
 
-    pending = {str(c.get("cid", "")): c for c in top_level if c.get("cid")}
-    positions: dict[str, dict[str, Any]] = {}
+    min_visible = max(20, min(len(top_level) + 8, 80))
+    await _expand_all_reply_threads(
+        page, near_only=False, max_rounds=3, max_per_round=80
+    )
+    await hydrate_comment_list(page, min_top_level=min_visible)
+
+    positions = _seed_positions_from_comments(top_level)
+    pending = {
+        str(c.get("cid", "")): c
+        for c in top_level
+        if c.get("cid") and str(c.get("cid", "")) not in positions
+    }
+    if positions:
+        print(f"  复用抓取阶段位置 {len(positions)} 条", flush=True)
 
     for scroll_i in range(max_scrolls + 1):
+        if not pending:
+            break
+
         scroller = await page.evaluate(_FIND_COMMENT_SCROLLER_JS)
         scroll_top = int((scroller or {}).get("scrollTop") or 0)
         rows = await page.evaluate(_EXTRACT_COMMENT_ROWS_JS)
@@ -240,7 +332,10 @@ async def index_video_comment_positions(
                     positions[cid] = {
                         "dom_index": int(row.get("domIndex", 0)),
                         "scroll_top": scroll_top,
+                        "list_index": comment.get("list_index"),
                     }
+                    if not comment.get("is_reply"):
+                        positions[cid]["dom_index_top"] = int(row.get("domIndex", 0))
                     pending.pop(cid, None)
                     break
 
@@ -261,10 +356,12 @@ async def index_video_comment_positions(
         cid = str(comment.get("cid", ""))
         pos = positions.get(cid, {})
         row = {**comment}
-        if "dom_index" in pos:
+        if pos.get("dom_index") is not None:
             row["dom_index"] = pos["dom_index"]
-        if "scroll_top" in pos:
+        if pos.get("scroll_top") is not None:
             row["scroll_top"] = pos["scroll_top"]
+        if pos.get("list_index") is not None:
+            row["list_index"] = pos["list_index"]
         enriched.append(row)
     return enriched
 
@@ -324,16 +421,22 @@ async def prescroll_to_comment_position(
         await _click_load_more_comments(page)
         await random_delay(0.3, 0.5)
 
-    target = dom_index if dom_index is not None else list_index
-    if target is not None and target > 0:
-        steps = max(1, min(int(target) // 2 + 1, 25))
-        print(f"  预滚动约 {steps} 次（index={target}）")
-        for _ in range(steps):
-            await _scroll_comment_panel(page, delta=500)
-        await random_delay(0.35, 0.5)
-
     if scroll_top is not None and scroll_top > 0:
         moved = await page.evaluate(_SCROLL_TO_POSITION_JS, int(scroll_top))
         if moved:
             print(f"  预滚动到 scroll_top={scroll_top}")
-            await random_delay(0.4, 0.6)
+            await random_delay(0.35, 0.55)
+
+    target = dom_index if dom_index is not None else list_index
+    if target is not None and target >= 0:
+        scrolled = await page.evaluate(_SCROLL_DOM_INDEX_JS, int(target))
+        if scrolled:
+            print(f"  已将 dom_index={target} 滚入视野")
+            await random_delay(0.35, 0.55)
+            return
+
+        steps = max(1, min(int(target) // 3 + 1, 20))
+        print(f"  预滚动约 {steps} 次（index={target}）")
+        for _ in range(steps):
+            await _scroll_comment_panel(page, delta=500)
+        await random_delay(0.35, 0.5)

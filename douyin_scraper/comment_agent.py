@@ -515,9 +515,11 @@ def merge_browser_and_api_comments(
         row = {**raw, "work_id": work_id, "video_url": url, "source": "api"}
         bro = browser_by_key.get(key)
         if bro:
-            for field in ("dom_index", "scroll_top", "list_index"):
+            for field in ("dom_index", "dom_index_top", "scroll_top", "list_index"):
                 if bro.get(field) is not None:
                     row[field] = bro[field]
+            if not row.get("is_reply") and bro.get("dom_index_top") is not None:
+                row["dom_index_top"] = bro["dom_index_top"]
             row["source"] = "api+browser"
         merged.append(row)
 
@@ -1807,6 +1809,7 @@ def pick_reply_targets(
         and a.get("reply_text")
         and str(a.get("cid", "")) not in skip_replied
         and a.get("risk_level") != "high"
+        and not a.get("is_reply")
     ]
     eligible.sort(key=lambda x: float(x.get("intent_score") or 0), reverse=True)
 
@@ -2521,7 +2524,9 @@ async def run_streaming_smart_reply_async(
         print(f"     {reply_text[:50]}")
         nick, match_text = _comment_match_parts(target)
         pos_kwargs = _comment_position_kwargs(target)
-        skip_expand = not bool(target.get("is_reply"))
+        is_sub = bool(target.get("is_reply"))
+        skip_expand = not is_sub
+        top_level_only = not is_sub
         page = await ensure_page_ready(browser_session, headless=headless)
         res: dict = {"ok": False, "error": "未执行"}
         try:
@@ -2554,6 +2559,7 @@ async def run_streaming_smart_reply_async(
                     dry_run=dry_run,
                     same_page=(attempt == 0),
                     skip_expand=skip_expand,
+                    top_level_only=top_level_only,
                     **pos_kwargs,
                 )
                 if res.get("ok"):
@@ -2564,12 +2570,17 @@ async def run_streaming_smart_reply_async(
         total_dispatched += 1
         if res.get("ok"):
             success_count += 1
-            if not dry_run:
-                print("     ✓ 已发送")
+            if dry_run:
+                print("     ✓ 试运行通过（已定位，未发送）", flush=True)
+            else:
+                print("     ✓ 已发送", flush=True)
         else:
-            print(f"     ✗ {res.get('error', '失败')}")
+            print(f"     ✗ {res.get('error', '失败')}", flush=True)
         if not _quota_full():
-            await random_delay(*delay_range)
+            if dry_run:
+                await random_delay(0.8, 1.5)
+            else:
+                await random_delay(*delay_range)
         return res
 
     async def _collect_comment(
@@ -2664,6 +2675,15 @@ async def run_streaming_smart_reply_async(
             and str(a.get("cid", "")) not in (done | replied_cids)
             and a.get("risk_level") != "high"
         )
+        sub_skipped = sum(
+            1
+            for a in video_analyses
+            if a.get("should_reply")
+            and a.get("is_reply")
+            and float(a.get("intent_score") or 0) >= min_score
+        )
+        if sub_skipped:
+            print(f"  已跳过 {sub_skipped} 条子评论（仅回复一级评论）", flush=True)
         targets = pick_reply_targets(
             video_analyses,
             min_score=min_score,
@@ -2696,18 +2716,21 @@ async def run_streaming_smart_reply_async(
             from douyin_scraper.browser_comment_index import index_video_comment_positions
             from douyin_scraper.browser_reply import ensure_video_comment_context
 
-            print(
-                "  阶段3前: 刷新视频评论区（Agent 分析期间页面可能已漂移）…",
-                flush=True,
-            )
-            await ensure_video_comment_context(page, url)
-            targets = await index_video_comment_positions(
-                page,
-                url,
-                targets,
-                max_scrolls=50,
-                skip_navigation=True,
-            )
+        min_visible = max(15, min(len(targets) * 4 + 10, 30))
+        print(
+            f"  阶段3前: 刷新评论区并展开子回复（待回复 {len(targets)} 条，预加载≥{min_visible} 条）…",
+            flush=True,
+        )
+        await ensure_video_comment_context(
+            page, url, min_top_level=min_visible
+        )
+        targets = await index_video_comment_positions(
+            page,
+            url,
+            targets,
+            max_scrolls=40,
+            skip_navigation=True,
+        )
 
         for target in targets:
             if _quota_full():
@@ -2753,26 +2776,29 @@ async def run_streaming_smart_reply_async(
                 if full_comments and page is not None:
                     from douyin_scraper.browser_comments import (
                         extract_comments_from_current_page,
-                        prepare_video_comment_page,
+                        scrape_video_comments_full,
                     )
 
-                    item["scrape_mode"] = "api_primary"
+                    item["scrape_mode"] = "browser+api"
                     print(
-                        "  阶段1/3: API 分页抓全评论（浏览器仅打开视频页，供后续回复定位）…",
+                        "  阶段1/3: 浏览器滚动抓全（展开子回复）+ API 补全…",
                         flush=True,
                     )
 
                     scraper.reload_cookies()
-                    page_ok = await prepare_video_comment_page(
-                        page, url, hydrate=False
-                    )
-                    if page_ok:
-                        print("  视频页已打开（轻量模式，避免与 API 并发限流）", flush=True)
-                    else:
-                        print("  视频页评论区未完全加载，回复时将继续尝试定位", flush=True)
+                    browser_rows: list[dict] = []
+                    try:
+                        browser_rows = await scrape_video_comments_full(
+                            page, url, work_id=work_id
+                        )
+                    except Exception as exc:
+                        print(f"  浏览器抓评论异常: {exc}", flush=True)
 
                     api_rows: list[dict] = []
                     api_error = ""
+                    reply_cap = (
+                        max_replies_per_comment if max_replies_per_comment > 0 else 0
+                    )
                     for api_try in range(2):
                         if api_try:
                             print("  API 无数据，刷新 Cookie 后重试…", flush=True)
@@ -2783,8 +2809,8 @@ async def run_streaming_smart_reply_async(
                                 scraper.get_comments,
                                 url,
                                 max_count=0,
-                                with_replies=with_replies,
-                                max_replies_per_comment=max_replies_per_comment,
+                                with_replies=True,
+                                max_replies_per_comment=reply_cap,
                             )
                         except Exception as exc:
                             api_error = str(exc)
@@ -2792,21 +2818,54 @@ async def run_streaming_smart_reply_async(
                         if api_rows:
                             break
 
-                    if not api_rows and page_ok:
+                    if not browser_rows and api_rows:
                         print(
-                            f"  API 抓取失败（{api_error or '空列表'}），改用浏览器兜底…",
+                            "  浏览器未抓到评论，使用 API 数据…",
                             flush=True,
                         )
-                        api_rows = await extract_comments_from_current_page(
-                            page, work_id=work_id
+                        merged = [
+                            {
+                                **raw,
+                                "work_id": work_id,
+                                "video_url": url,
+                                "source": "api",
+                            }
+                            for raw in api_rows
+                        ]
+                        item["scrape_mode"] = "api_fallback"
+                    elif not browser_rows and not api_rows:
+                        print(
+                            f"  浏览器与 API 均无数据（{api_error or '空列表'}）",
+                            flush=True,
                         )
-                        item["scrape_mode"] = "browser_fallback"
+                        merged = []
+                    else:
+                        merged = merge_browser_and_api_comments(
+                            browser_rows,
+                            api_rows,
+                            work_id=work_id,
+                            url=url,
+                        )
+                        bro_n = sum(1 for r in merged if "browser" in str(r.get("source", "")))
+                        print(
+                            f"  合并完成: 浏览器 {len(browser_rows)} + API {len(api_rows)} "
+                            f"→ 去重后 {len(merged)} 条（含位置信息 {bro_n} 条）",
+                            flush=True,
+                        )
 
-                    print(
-                        f"  API 抓取完成: {len(api_rows)} 条（含子回复）",
-                        flush=True,
-                    )
-                    for li, raw in enumerate(api_rows):
+                    try:
+                        video_info = await asyncio.to_thread(scraper.get_video, url)
+                        shown = int(video_info.get("comment_count") or 0)
+                        if shown and len(merged) < shown:
+                            print(
+                                f"  提示: 视频显示 {shown} 条评论，当前抓到 {len(merged)} 条，"
+                                "可能仍有折叠回复或未加载项",
+                                flush=True,
+                            )
+                    except Exception:
+                        pass
+
+                    for li, raw in enumerate(merged):
                         row = {
                             **raw,
                             "work_id": work_id,
@@ -2814,7 +2873,6 @@ async def run_streaming_smart_reply_async(
                             "video_nickname": video.get("nickname", ""),
                             "video_url": url,
                             "list_index": raw.get("list_index", li),
-                            "source": "api",
                         }
                         video_buffer.append(row)
                         cid = str(row.get("cid", ""))

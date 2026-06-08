@@ -115,16 +115,21 @@ async def get_login_status(page: Page) -> dict:
             const cookie = document.cookie || '';
             const hasPassport = cookie.includes('passport_csrf_token')
                 || cookie.includes('sid_tt')
-                || cookie.includes('sessionid');
+                || cookie.includes('sessionid')
+                || cookie.includes('uid_tt');
             const hasLoginFlag = /LOGIN_STATUS=1/.test(cookie);
             const avatar = document.querySelector(
-                '[data-e2e="user-avatar"], [data-e2e="live-avatar"], [class*="avatar"]'
+                '[data-e2e="user-avatar"], [data-e2e="live-avatar"], '
+                + '[data-e2e="nav-avatar"], header [class*="avatar"]'
             );
+            const loginTexts = new Set(['登录', '立即登录', '扫码登录']);
             const loginBtn = [...document.querySelectorAll('button, p, span, div, a')].find((el) => {
+                if (!el.offsetParent) return false;
                 const t = (el.innerText || '').trim();
-                return t === '登录' && el.offsetParent;
+                return loginTexts.has(t) || (t.length <= 6 && /^登录/.test(t));
             });
-            const logged_in = !!avatar || hasLoginFlag || (hasPassport && !loginBtn);
+            const logged_in = (!!avatar && hasPassport) || hasLoginFlag
+                || (hasPassport && !loginBtn);
             return {
                 logged_in,
                 has_passport: hasPassport,
@@ -140,6 +145,31 @@ async def get_login_status(page: Page) -> dict:
 def is_logged_in(status: dict) -> bool:
     """已登录：页面上有头像/登录标记，或有效 Cookie 且无登录按钮。"""
     return bool(status.get("logged_in"))
+
+
+_COMMENT_LOGIN_GATE_JS = """
+() => {
+    const body = (document.body?.innerText || '').replace(/\\s+/g, '');
+    if (/登录后.*(查看|发表|畅享|更多)|请先登录|登录查看更多|登录后查看/.test(body)) {
+        return true;
+    }
+    return [...document.querySelectorAll('div, p, span, button, a')].some((el) => {
+        if (!el.offsetParent) return false;
+        const t = (el.innerText || '').replace(/\\s+/g, '');
+        return t.length > 0 && t.length <= 36
+            && /登录后/.test(t)
+            && /(查看|发表|更多|评论|畅享)/.test(t);
+    });
+}
+"""
+
+
+async def detect_comment_login_gate(page: Page) -> bool:
+    """评论区是否提示需要登录（未登录时通常只能看到少量评论）。"""
+    try:
+        return bool(await page.evaluate(_COMMENT_LOGIN_GATE_JS))
+    except Exception:
+        return False
 
 
 async def wait_until_logged_in(
@@ -176,18 +206,57 @@ async def ensure_logged_in(page: Page, context: BrowserContext, cookie_loaded: b
         return
 
     print("登录状态: 未登录")
-    if not cookie_loaded:
-        print("请在浏览器中手动登录抖音，登录完成后回到终端按回车继续...")
-        input()
-    else:
-        await wait_until_logged_in(page, context, timeout=600.0)
+    if cookie_loaded:
+        print("已加载 Cookie 但可能已过期，请在浏览器中重新登录")
+    print("\n" + "=" * 52)
+    print("  请在弹出的浏览器窗口中完成抖音登录")
+    print("  登录成功后程序会自动继续（无需按回车）")
+    print("=" * 52 + "\n")
+
+    ok = await wait_until_logged_in(page, context, timeout=600.0)
+    if ok:
         return
-    await save_cookies(context)
+
     status = await get_login_status(page)
     if is_logged_in(status):
         print("登录状态: 已登录")
-    else:
-        print("登录状态: 仍未检测到登录，后续操作可能失败")
+        return
+    print("登录状态: 仍未检测到登录，后续操作可能失败（评论抓取/回复会受限）")
+
+
+async def ensure_comment_access(page: Page, context: BrowserContext) -> bool:
+    """视频页评论操作前：检查登录与评论区门禁，未通过则提醒并等待登录。"""
+    status = await get_login_status(page)
+    gated = await detect_comment_login_gate(page)
+
+    if is_logged_in(status) and not gated:
+        return True
+
+    if gated:
+        print("评论区提示需要登录才能查看更多评论")
+    elif not is_logged_in(status):
+        print("当前未登录，只能看到少量评论")
+
+    await ensure_logged_in(page, context, Path(COOKIE_FILE).exists())
+    await asyncio.sleep(1.0)
+
+    try:
+        await page.reload(wait_until="domcontentloaded")
+        await asyncio.sleep(1.2)
+    except Exception:
+        pass
+
+    status = await get_login_status(page)
+    gated = await detect_comment_login_gate(page)
+    if is_logged_in(status) and not gated:
+        print("登录验证通过，可正常抓取/回复评论")
+        return True
+
+    if gated:
+        print("警告: 登录后评论区仍有限制，请确认账号已登录或手动刷新页面")
+    elif not is_logged_in(status):
+        print("警告: 仍未检测到登录，将继续尝试但可能只能抓到少量评论")
+    return is_logged_in(status)
 
 
 LOGIN_SAVE_DISMISS_LABELS = (

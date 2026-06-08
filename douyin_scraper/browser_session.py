@@ -112,9 +112,23 @@ async def ensure_page_ready(
     return session.page
 
 
+async def _launch_chromium(playwright: Playwright, *, headless: bool = False) -> Browser:
+    """优先用 Playwright 自带 Chromium，缺失时回退到本机 Chrome。"""
+    try:
+        return await playwright.chromium.launch(headless=headless, args=BROWSER_ARGS)
+    except Exception as exc:
+        err = str(exc).lower()
+        if "executable doesn't exist" not in err and "failed to launch" not in err:
+            raise
+        print("未找到 Playwright Chromium，改用本机 Chrome…", flush=True)
+        return await playwright.chromium.launch(
+            channel="chrome", headless=headless, args=BROWSER_ARGS
+        )
+
+
 async def open_browser_session(*, headless: bool = False) -> BrowserSession:
     pw = await async_playwright().start()
-    browser = await pw.chromium.launch(headless=headless, args=BROWSER_ARGS)
+    browser = await _launch_chromium(pw, headless=headless)
     context = await browser.new_context(
         viewport={"width": 1440, "height": 900},
         user_agent=USER_AGENT,
@@ -136,7 +150,7 @@ async def session_from_playwright(
     p: Playwright, *, headless: bool = False
 ) -> BrowserSession:
     """在已有 async_playwright 上下文内创建会话（由 with 语句管理 playwright 生命周期）。"""
-    browser = await p.chromium.launch(headless=headless, args=BROWSER_ARGS)
+    browser = await _launch_chromium(p, headless=headless)
     context = await browser.new_context(
         viewport={"width": 1440, "height": 900},
         user_agent=USER_AGENT,

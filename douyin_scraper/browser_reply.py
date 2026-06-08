@@ -643,10 +643,25 @@ async def _dismiss_blocking_overlays(page: Page) -> None:
         await asyncio.sleep(0.2)
 
 
-async def ensure_video_comment_context(page: Page, video_url: str) -> bool:
+async def ensure_video_comment_context(
+    page: Page,
+    video_url: str,
+    *,
+    min_top_level: int = 25,
+) -> bool:
     """确保浏览器在目标视频页且评论区已展开。"""
     from douyin_scraper.browser_comments import prepare_video_comment_page
     from douyin_scraper.browser_comment_index import hydrate_comment_list
+
+    async def _load_comment_area() -> int:
+        await _dismiss_blocking_overlays(page)
+        await _scroll_to_comments(page)
+        expanded = await _expand_all_reply_threads(
+            page, near_only=False, max_rounds=3, max_per_round=80
+        )
+        if expanded:
+            print(f"  已展开 {expanded} 处「展开回复」", flush=True)
+        return await hydrate_comment_list(page, min_top_level=min_top_level)
 
     await _dismiss_blocking_overlays(page)
     status = await _video_page_ready(page, video_url)
@@ -654,11 +669,19 @@ async def ensure_video_comment_context(page: Page, video_url: str) -> bool:
         stats = await page.evaluate(
             '() => document.querySelectorAll(\'[data-e2e="comment-item"]\').length'
         )
-        if int(stats or 0) >= 10:
+        visible = int(stats or 0)
+        if visible >= min_top_level:
+            await _expand_all_reply_threads(
+                page, near_only=False, max_rounds=2, max_per_round=40
+            )
             return True
-        print(f"  评论区仅 {int(stats or 0)} 条可见，继续加载…", flush=True)
-        await hydrate_comment_list(page, min_top_level=18)
-        return True
+        print(
+            f"  评论区仅 {visible} 条可见（目标≥{min_top_level}），继续滚动加载…",
+            flush=True,
+        )
+        loaded = await _load_comment_area()
+        print(f"  评论区加载后可见 {loaded} 条", flush=True)
+        return loaded > 0
     if status.get("looksLikeSearchFeed") or status.get("searchBarText"):
         print(
             f"  页面已漂移（搜索栏={status.get('searchBarText') or '非视频页'}），重新打开视频…",
@@ -668,9 +691,12 @@ async def ensure_video_comment_context(page: Page, video_url: str) -> bool:
         print("  不在目标视频页，重新打开视频…", flush=True)
     else:
         print("  评论区未就绪，重新加载视频页…", flush=True)
-    ok = await prepare_video_comment_page(page, _video_url(video_url))
+    ok = await prepare_video_comment_page(
+        page, _video_url(video_url), hydrate=True
+    )
     if ok:
-        await _dismiss_blocking_overlays(page)
+        loaded = await _load_comment_area()
+        print(f"  重新加载后评论区可见 {loaded} 条", flush=True)
     return ok
 
 
@@ -974,9 +1000,22 @@ _GET_EXPAND_CLICK_TARGETS_JS = """
 """
 
 _COUNT_REPLY_SUBNODES_JS = """
-() => document.querySelectorAll(
-    '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"], [class*="SubComment"]'
-).length
+() => {
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    const nested = [...document.querySelectorAll(topSel)].filter((el) => !isTopLevel(el));
+    if (nested.length) return nested.length;
+    return document.querySelectorAll(
+        '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"], [class*="SubComment"]'
+    ).length;
+}
 """
 
 
@@ -1068,7 +1107,7 @@ async def _expand_collapsed_reply_threads(
         )
 
     if clicked:
-        await asyncio.sleep(0.65)
+        await asyncio.sleep(1.0)
         subs_after = await page.evaluate(_COUNT_REPLY_SUBNODES_JS)
         new_subs = max(0, int(subs_after or 0) - int(subs_before or 0))
         if new_subs > 0:
@@ -1204,11 +1243,21 @@ _LOCATE_TARGET_ROW_JS = """
         return nickVariants().some((v) => v && hay.includes(v));
     };
     const bodyProbes = (probes || []).map(norm).filter((p) => p.length >= 4);
-    const selector = topLevelOnly
-        ? '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]'
-        : '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"], '
-          + '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"]';
-    const rows = [...document.querySelectorAll(selector)];
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const subSel = '[class*="reply-item"], [class*="ReplyItem"], [class*="sub-comment"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
+    const selector = topLevelOnly ? topSel : `${topSel}, ${subSel}`;
+    const rows = [...document.querySelectorAll(selector)].filter((el) => {
+        if (!el.offsetParent) return false;
+        return topLevelOnly ? isTopLevel(el) : true;
+    });
 
     const scoreAt = (i) => {
         const row = rows[i];
@@ -1233,6 +1282,13 @@ _LOCATE_TARGET_ROW_JS = """
                 return -1;
             }
         }
+        if (domIndexHint >= 0) {
+            const dist = Math.abs(i - domIndexHint);
+            if (dist <= 3) score += 90;
+            else if (dist <= 8) score += 40;
+        }
+        const len = hay.length;
+        score -= Math.min(len * 0.12, 100);
         return score;
     };
 
@@ -1243,7 +1299,7 @@ _LOCATE_TARGET_ROW_JS = """
     };
 
     if (domIndexHint >= 0 && domIndexHint < rows.length) {
-        for (let delta = 0; delta <= 6; delta++) {
+        for (let delta = 0; delta <= 12; delta++) {
             for (const idx of [domIndexHint - delta, domIndexHint + delta]) {
                 const hit = tryIndex(idx);
                 if (hit) return hit;
@@ -1303,6 +1359,7 @@ async def _try_locate_by_dom_index(
     *,
     nickname: str = "",
     text_match: str = "",
+    top_level_only: bool = True,
 ) -> Any | None:
     """同页刚抓取时，优先用 dom_index 直接命中（索引与位置记录一致）。"""
     if dom_index < 0:
@@ -1312,7 +1369,7 @@ async def _try_locate_by_dom_index(
         nickname=nickname,
         text_match=text_match,
         dom_index_hint=dom_index,
-        top_level_only=True,
+        top_level_only=top_level_only,
     )
 
 
@@ -1327,6 +1384,7 @@ async def _scroll_to_target_comment(
     scroll_top: int | None = None,
     same_page: bool = False,
     skip_expand: bool = False,
+    top_level_only: bool = True,
 ):
     """边滑边找，直到目标评论进入可视区域。"""
     nick = _normalize_nickname(nickname)
@@ -1351,14 +1409,21 @@ async def _scroll_to_target_comment(
 
     if same_page and dom_index is not None:
         row = await _try_locate_by_dom_index(
-            page, dom_index, nickname=nick, text_match=text_match
+            page,
+            dom_index,
+            nickname=nick,
+            text_match=text_match,
+            top_level_only=top_level_only,
         )
         if row:
             print("  已通过 dom_index 直接定位（同页回复）")
             return row
 
     if list_index is not None or dom_index is not None or scroll_top is not None:
-        from douyin_scraper.browser_comment_index import prescroll_to_comment_position
+        from douyin_scraper.browser_comment_index import (
+            _SCROLL_DOM_INDEX_JS,
+            prescroll_to_comment_position,
+        )
 
         await prescroll_to_comment_position(
             page,
@@ -1367,21 +1432,25 @@ async def _scroll_to_target_comment(
             scroll_top=scroll_top,
             skip_load_more=same_page,
         )
-        row = await _locate_target_comment_row(
-            page,
-            nickname=nick,
-            text_match=text_match,
-            dom_index_hint=dom_index,
-            top_level_only=skip_expand,
-        )
-        if row:
-            hint = f"dom_index={dom_index}" if dom_index is not None else "预滚动后"
-            print(f"  已定位目标评论（{hint}，无需边滑边找）")
-            try:
-                await row.scroll_into_view_if_needed()
-            except Exception:
-                pass
-            return row
+        for attempt in range(3):
+            row = await _locate_target_comment_row(
+                page,
+                nickname=nick,
+                text_match=text_match,
+                dom_index_hint=dom_index,
+                top_level_only=top_level_only,
+            )
+            if row:
+                hint = f"dom_index={dom_index}" if dom_index is not None else "预滚动后"
+                print(f"  已定位目标评论（{hint}，无需边滑边找）", flush=True)
+                try:
+                    await row.scroll_into_view_if_needed(timeout=5000)
+                except Exception:
+                    pass
+                return row
+            if dom_index is not None and attempt < 2:
+                await page.evaluate(_SCROLL_DOM_INDEX_JS, int(dom_index))
+                await random_delay(0.25, 0.4)
     else:
         await _click_load_more_comments(page)
 
@@ -1411,18 +1480,18 @@ async def _scroll_to_target_comment(
             nickname=nick,
             text_match=text_match,
             dom_index_hint=dom_index,
-            top_level_only=True,
+            top_level_only=top_level_only,
         )
         if row:
             try:
-                await row.scroll_into_view_if_needed()
+                await row.scroll_into_view_if_needed(timeout=5000)
                 await asyncio.sleep(0.08)
                 row = await _locate_target_comment_row(
                     page,
                     nickname=nick,
                     text_match=text_match,
                     dom_index_hint=dom_index,
-                    top_level_only=True,
+                    top_level_only=top_level_only,
                 )
                 if row and await row.is_visible():
                     print(f"  已定位目标评论 (滚动 {attempt} 次)")
@@ -1443,32 +1512,46 @@ async def _scroll_to_target_comment(
 
 async def _click_reply_on_row(page: Page, row) -> bool:
     try:
-        await row.evaluate(
+        js_clicked = await row.evaluate(
             """
             (row) => {
                 const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
                 const isExpand = (t) => t && !t.includes('收起')
                     && (/展开.*回复/.test(t) || /查看.*条回复/.test(t));
+                const isReplyBtn = (el) => {
+                    const t = norm(el.innerText);
+                    return (t === '回复' || t.startsWith('回复')) && el.offsetParent;
+                };
                 for (const el of row.querySelectorAll('span, div, button, a, p')) {
                     if (!el.offsetParent) continue;
                     const t = norm(el.innerText);
-                    if (isExpand(t)) {
-                        el.click();
-                        return true;
-                    }
+                    if (isExpand(t)) el.click();
+                }
+                const preferred = row.querySelector('[data-e2e="comment-reply"]');
+                if (preferred && isReplyBtn(preferred)) {
+                    preferred.click();
+                    return true;
+                }
+                const actionRoot = row.querySelector('[class*="action"], [class*="Action"]') || row;
+                const replyBtn = [...actionRoot.querySelectorAll('span, div, button, a, p')].find(isReplyBtn);
+                if (replyBtn) {
+                    replyBtn.click();
+                    return true;
                 }
                 return false;
             }
             """
         )
-        await asyncio.sleep(0.25)
+        if js_clicked:
+            await asyncio.sleep(0.35)
+            return True
     except Exception:
         pass
     for reply_sel in ('[data-e2e="comment-reply"]', "text=回复"):
         reply = row.locator(reply_sel).first
         try:
-            await reply.scroll_into_view_if_needed()
-            await reply.click(timeout=4000)
+            await reply.scroll_into_view_if_needed(timeout=5000)
+            await reply.click(timeout=4000, force=True)
             return True
         except Exception:
             continue
@@ -2091,8 +2174,17 @@ async def _click_post(
 
 
 _FIND_REPLY_JS = """
-({ cid, textMatch, nickname, click }) => {
+({ cid, textMatch, nickname, click, topLevelOnly }) => {
     const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const topSel = '[data-e2e="comment-item"], [class*="CommentItem"], [class*="comment-item"]';
+    const isTopLevel = (el) => {
+        let p = el.parentElement;
+        while (p) {
+            if (p !== el && p.matches(topSel)) return false;
+            p = p.parentElement;
+        }
+        return true;
+    };
     const isReplyBtn = (el) => {
         const t = norm(el.innerText);
         return (t === '回复' || t.startsWith('回复')) && el.offsetParent !== null;
@@ -2177,8 +2269,14 @@ _FIND_REPLY_JS = """
     let best = null;
     let bestScore = 0;
     for (const row of rows) {
+        if (!row.offsetParent) continue;
+        if (topLevelOnly && !isTopLevel(row)) continue;
         const html = row.innerHTML || '';
         let score = scoreRow(row.innerText || '');
+        if (score <= 0) continue;
+        const rowLen = norm(row.innerText || '').length;
+        score -= Math.min(rowLen * 0.12, 100);
+        if (!isTopLevel(row)) score += 35;
         const cidHit = cid && (html.includes(cid) || row.getAttribute('data-cid') === cid);
         if (cidHit && score > 0) {
             score = Math.max(score, 250);
@@ -2262,7 +2360,12 @@ async def _find_reply_button(page: Page, *, cid: str = "", text_match: str = "",
 
 
 async def _try_click_reply_js(
-    page: Page, *, cid: str = "", text_match: str = "", nickname: str = ""
+    page: Page,
+    *,
+    cid: str = "",
+    text_match: str = "",
+    nickname: str = "",
+    top_level_only: bool = True,
 ) -> bool:
     return bool(
         await page.evaluate(
@@ -2272,6 +2375,7 @@ async def _try_click_reply_js(
                 "textMatch": text_match or "",
                 "nickname": nickname or "",
                 "click": True,
+                "topLevelOnly": top_level_only,
             },
         )
     )
@@ -2347,6 +2451,7 @@ async def _click_reply_button(
     scroll_top: int | None = None,
     same_page: bool = False,
     skip_expand: bool = False,
+    top_level_only: bool = True,
 ) -> bool:
     """边滑边找目标评论，点击「回复」并等待内联输入框出现。"""
     match_text = _normalize_comment_text(text_match) or text_match
@@ -2362,6 +2467,7 @@ async def _click_reply_button(
         scroll_top=scroll_top,
         same_page=same_page,
         skip_expand=skip_expand,
+        top_level_only=top_level_only,
     )
     if not row:
         return False
@@ -2371,26 +2477,46 @@ async def _click_reply_button(
             page, nickname=nick, text_match=match_text, near_only=True, max_clicks=4
         )
     row = await _locate_target_comment_row(
-        page, nickname=nick, text_match=match_text
+        page,
+        nickname=nick,
+        text_match=match_text,
+        top_level_only=top_level_only,
     ) or row
 
-    if not await _click_reply_on_row(page, row):
+    print("  点击「回复」按钮…", flush=True)
+    clicked = await _click_reply_on_row(page, row)
+    if not clicked:
+        clicked = await _try_click_reply_js(
+            page,
+            cid=cid,
+            text_match=match_text,
+            nickname=nick,
+            top_level_only=top_level_only,
+        )
+        if clicked:
+            print("  已通过 JS 点击回复", flush=True)
+    if not clicked:
         await _expand_collapsed_reply_threads(
             page, nickname=nick, text_match=match_text, near_only=False, max_clicks=15
         )
         row = await _locate_target_comment_row(
             page, nickname=nick, text_match=match_text
         )
-        if row and await _click_reply_on_row(page, row):
-            pass
-        elif not await _try_click_reply_js(
+        if row:
+            clicked = await _click_reply_on_row(page, row)
+        if not clicked and not await _try_click_reply_js(
             page, cid=cid, text_match=match_text, nickname=nick
         ):
+            print("  未能点击回复按钮", flush=True)
             return False
 
-    return await _wait_inline_reply_editor(
+    print("  等待内联回复输入框…", flush=True)
+    ready = await _wait_inline_reply_editor(
         page, nickname=nick, text_match=match_text, waits=12
     )
+    if not ready:
+        print("  内联输入框未出现", flush=True)
+    return ready
 
 
 async def _reply_input_ready(page: Page, nickname: str = "") -> bool:
@@ -2460,7 +2586,19 @@ def _comment_position_kwargs(comment: dict | None = None, **kwargs) -> dict:
     """从评论对象或显式参数提取位置字段。"""
     src = comment or {}
     out: dict = {}
-    for key in ("list_index", "dom_index", "scroll_top"):
+    is_reply = bool(src.get("is_reply"))
+    dom_val = kwargs.get("dom_index")
+    if dom_val is None:
+        if not is_reply and src.get("dom_index_top") is not None:
+            dom_val = src.get("dom_index_top")
+        else:
+            dom_val = src.get("dom_index")
+    if dom_val is not None and dom_val != "":
+        try:
+            out["dom_index"] = int(dom_val)
+        except (TypeError, ValueError):
+            pass
+    for key in ("list_index", "scroll_top"):
         val = kwargs.get(key, src.get(key))
         if val is None or val == "":
             continue
@@ -2485,6 +2623,7 @@ async def reply_to_comment(
     dry_run: bool = False,
     same_page: bool = False,
     skip_expand: bool = False,
+    top_level_only: bool = True,
 ) -> dict:
     """回复指定评论。"""
     if not cid and not text_match:
@@ -2531,6 +2670,7 @@ async def reply_to_comment(
             max_scrolls=120,
             same_page=same_page,
             skip_expand=skip_expand,
+            top_level_only=top_level_only,
             **pos_kwargs,
         )
         found = row is not None
@@ -2545,6 +2685,7 @@ async def reply_to_comment(
                 "error": f"试运行：未找到目标评论 ({target_desc})。{hint}",
                 "url": url,
             }
+        print("  试运行：定位成功，跳过点击发送", flush=True)
         return {"ok": True, "dry_run": True, "action": "reply", "url": url, "target": target_desc, "text": text}
 
     found = await _click_reply_button(
@@ -2555,6 +2696,7 @@ async def reply_to_comment(
         max_scrolls=120,
         same_page=same_page,
         skip_expand=skip_expand,
+        top_level_only=top_level_only,
         **pos_kwargs,
     )
     if not found:
@@ -2568,6 +2710,7 @@ async def reply_to_comment(
             "url": url,
         }
 
+    print("  输入回复内容…", flush=True)
     typed = False
     for attempt in range(6):
         if await _type_comment(

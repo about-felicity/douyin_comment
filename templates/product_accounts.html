@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>商品视频账号数统计</title>
+    <style>
+        :root {
+            --bg: #0f0f0f;
+            --surface: #1a1a1a;
+            --border: #2a2a2a;
+            --text: #e0e0e0;
+            --muted: #888;
+            --accent: #4fc3f7;
+            --green: #66bb6a;
+            --orange: #ffb74d;
+            --red: #e57373;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .wrap {
+            width: 100%;
+            max-width: 720px;
+            padding: 24px;
+        }
+        h1 {
+            font-size: 20px;
+            font-weight: 600;
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        .search-form {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 32px;
+        }
+        .search-form input[type="search"] {
+            flex: 1;
+            padding: 12px 16px;
+            font-size: 15px;
+            border-radius: 24px;
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+        }
+        .search-form input[type="search"]:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+        .search-form button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 24px;
+            background: var(--accent);
+            color: #0f0f0f;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .search-form button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .result-box {
+            text-align: center;
+            padding: 32px 20px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+        }
+        .result-label {
+            font-size: 14px;
+            color: var(--muted);
+            margin-bottom: 12px;
+        }
+        .result-count {
+            font-size: 64px;
+            font-weight: 700;
+            color: var(--green);
+            line-height: 1;
+        }
+        .result-count.pending {
+            font-size: 28px;
+            color: var(--orange);
+        }
+        .result-count.idle {
+            font-size: 28px;
+            color: var(--muted);
+        }
+        .result-keyword {
+            margin-top: 16px;
+            font-size: 13px;
+            color: var(--muted);
+        }
+        .status {
+            margin-top: 16px;
+            font-size: 13px;
+            color: var(--muted);
+            min-height: 18px;
+        }
+        .status.error { color: var(--red); }
+        .hint {
+            font-size: 12px;
+            color: var(--muted);
+            text-align: center;
+            margin: -20px 0 24px;
+            line-height: 1.5;
+        }
+        .stats-panel {
+            margin-top: 20px;
+            max-height: 360px;
+            overflow-y: auto;
+            text-align: left;
+            display: none;
+        }
+        .stats-panel.show { display: block; }
+        .account-block {
+            margin-bottom: 16px;
+            padding: 12px 14px;
+            background: #111;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+        .account-block h3 {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--accent);
+            margin-bottom: 8px;
+        }
+        .account-block .total {
+            font-size: 12px;
+            color: var(--muted);
+            margin-bottom: 6px;
+        }
+        .daily-row {
+            font-size: 13px;
+            line-height: 1.7;
+            padding-left: 8px;
+        }
+        .daily-row span { color: var(--muted); margin-right: 8px; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <h1>商品视频账号数统计</h1>
+        <p class="hint">支持 @账号 旁：17小时前、1天前、6天前、2周前、昨天、2月7日 等，换算成日期后按天汇总</p>
+
+        <form class="search-form" method="post" action="/search">
+            <input
+                type="search"
+                name="keyword"
+                id="keyword"
+                placeholder="输入商品关键词"
+                value="{{ keyword }}"
+                autocomplete="off"
+                required
+            />
+            <button type="submit" id="btnSubmit">统计</button>
+        </form>
+
+        <div class="result-box">
+            <div class="result-label">不同账号数</div>
+            <div class="result-count idle" id="resultCount">—</div>
+            <div class="result-keyword" id="resultKeyword">
+                {% if keyword %}关键词：{{ keyword }}{% endif %}
+            </div>
+            <div class="status" id="status"></div>
+            <div class="stats-panel" id="statsPanel"></div>
+        </div>
+    </div>
+
+    <script>
+        const resultCount = document.getElementById("resultCount");
+        const resultKeyword = document.getElementById("resultKeyword");
+        const statusEl = document.getElementById("status");
+        const statsPanel = document.getElementById("statsPanel");
+        const btnSubmit = document.getElementById("btnSubmit");
+
+        function showCount(n, mode) {
+            resultCount.className = "result-count" + (mode ? " " + mode : "");
+            resultCount.textContent = n;
+        }
+
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;");
+        }
+
+        function renderStats(stats) {
+            if (!stats || !stats.length) {
+                statsPanel.className = "stats-panel";
+                statsPanel.innerHTML = "";
+                return;
+            }
+            let html = "";
+            for (const row of stats) {
+                const dailyHtml = row.daily.map((d) => {
+                    const label = d.label || d.date;
+                    return `<div class="daily-row"><span>${escapeHtml(label)}</span>${d.count} 条</div>`;
+                }).join("");
+                html += `
+                    <div class="account-block">
+                        <h3>${escapeHtml(row.account)}</h3>
+                        <div class="total">共 ${row.total} 条视频</div>
+                        ${dailyHtml}
+                    </div>`;
+            }
+            statsPanel.className = "stats-panel show";
+            statsPanel.innerHTML = html;
+        }
+
+        function applyState(data) {
+            if (data.keyword) {
+                resultKeyword.textContent = "关键词：" + data.keyword;
+            }
+            if (data.error) {
+                showCount("—", "idle");
+                statusEl.textContent = data.error;
+                statusEl.className = "status error";
+                btnSubmit.disabled = false;
+                renderStats([]);
+                return;
+            }
+            if (data.running) {
+                showCount(data.account_count, "pending");
+                const posts = data.post_count || 0;
+                statusEl.textContent =
+                    "正在抓取… " + data.account_count + " 个账号，" + posts + " 条视频";
+                statusEl.className = "status";
+                btnSubmit.disabled = true;
+                renderStats(data.account_stats || []);
+                return;
+            }
+            if (data.finished && data.keyword) {
+                showCount(data.account_count, "");
+                const posts = data.post_count || 0;
+                statusEl.textContent =
+                    "完成：" + data.account_count + " 个账号，" + posts + " 条视频（按日汇总如下）";
+                statusEl.className = "status";
+                btnSubmit.disabled = false;
+                renderStats(data.account_stats || []);
+                return;
+            }
+            renderStats([]);
+            showCount("—", "idle");
+            statusEl.textContent = "";
+            statusEl.className = "status";
+            btnSubmit.disabled = false;
+        }
+
+        async function poll() {
+            try {
+                const res = await fetch("/api/progress");
+                const data = await res.json();
+                applyState(data);
+                if (data.running) {
+                    setTimeout(poll, 1200);
+                }
+            } catch (e) {
+                statusEl.textContent = "获取进度失败: " + e.message;
+                statusEl.className = "status error";
+                btnSubmit.disabled = false;
+            }
+        }
+
+        poll();
+    </script>
+</body>
+</html>

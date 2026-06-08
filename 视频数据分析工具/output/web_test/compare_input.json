@@ -1,0 +1,308 @@
+{
+  "keyword_a": "梵玢祛痘精华液",
+  "keyword_b": "祛痘精华液",
+  "summary_a": {
+    "keyword": "梵玢祛痘精华液",
+    "work_dir": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\视频数据分析工具\\output\\web_test\\梵玢祛痘精华液",
+    "report_file": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\视频数据分析工具\\output\\web_test\\梵玢祛痘精华液\\梵玢祛痘精华液_数据报告.xlsx",
+    "stats": {
+      "count": 22,
+      "total": 2,
+      "avg": 0,
+      "median": 0,
+      "max": 1,
+      "zero_rate": 90.9
+    },
+    "top_tags": [
+      {
+        "tag": "敏感肌",
+        "count": 3,
+        "median": 1
+      },
+      {
+        "tag": "热门祛痘",
+        "count": 2,
+        "median": 1
+      },
+      {
+        "tag": "梵玢",
+        "count": 7,
+        "median": 0
+      },
+      {
+        "tag": "祛痘精华",
+        "count": 7,
+        "median": 0
+      },
+      {
+        "tag": "祛痘精华液",
+        "count": 5,
+        "median": 0
+      },
+      {
+        "tag": "敏感肌祛痘",
+        "count": 4,
+        "median": 0
+      },
+      {
+        "tag": "梵玢FBCY",
+        "count": 4,
+        "median": 0
+      },
+      {
+        "tag": "护肤分享",
+        "count": 4,
+        "median": 0
+      },
+      {
+        "tag": "快速消退",
+        "count": 4,
+        "median": 0
+      },
+      {
+        "tag": "敏感肌可用",
+        "count": 4,
+        "median": 0
+      },
+      {
+        "tag": "油痘肌",
+        "count": 3,
+        "median": 0
+      },
+      {
+        "tag": "快速祛痘",
+        "count": 3,
+        "median": 0
+      },
+      {
+        "tag": "护肤测评",
+        "count": 3,
+        "median": 0
+      },
+      {
+        "tag": "祛痘产品",
+        "count": 3,
+        "median": 0
+      },
+      {
+        "tag": "快速急救",
+        "count": 3,
+        "median": 0
+      }
+    ],
+    "top_accounts": [
+      {
+        "account": "@测评小队长",
+        "count": 1,
+        "median": 1
+      },
+      {
+        "account": "@健康生活每一天",
+        "count": 1,
+        "median": 1
+      },
+      {
+        "account": "@晚晚测评日记",
+        "count": 2,
+        "median": 0
+      },
+      {
+        "account": "@对结果的",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@奇怪啊",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@柳州小王子",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@卿若宁",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@8472小小年纪",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@嘉阳鸿",
+        "count": 1,
+        "median": 0
+      },
+      {
+        "account": "@tutuhenkeai9868",
+        "count": 1,
+        "median": 0
+      }
+    ]
+  },
+  "summary_b": {
+    "keyword": "祛痘精华液",
+    "work_dir": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\视频数据分析工具\\output\\web_test\\祛痘精华液",
+    "report_file": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\视频数据分析工具\\output\\web_test\\祛痘精华液\\祛痘精华液_数据报告.xlsx",
+    "stats": {
+      "count": 247,
+      "total": 2057285,
+      "avg": 8329,
+      "median": 66,
+      "max": 172000,
+      "zero_rate": 14.2
+    },
+    "top_tags": [
+      {
+        "tag": "智商税",
+        "count": 1,
+        "median": 99000
+      },
+      {
+        "tag": "美妆种草",
+        "count": 1,
+        "median": 96000
+      },
+      {
+        "tag": "痘肌必备好物",
+        "count": 2,
+        "median": 86838
+      },
+      {
+        "tag": "drwu杏仁酸精华液",
+        "count": 1,
+        "median": 77000
+      },
+      {
+        "tag": "崔佳楠早P晚R",
+        "count": 1,
+        "median": 75000
+      },
+      {
+        "tag": "油敏肌",
+        "count": 1,
+        "median": 75000
+      },
+      {
+        "tag": "溪木源愈创木精华",
+        "count": 1,
+        "median": 75000
+      },
+      {
+        "tag": "平价",
+        "count": 1,
+        "median": 65000
+      },
+      {
+        "tag": "学生党护肤",
+        "count": 1,
+        "median": 53000
+      },
+      {
+        "tag": "理肤泉三酸精华",
+        "count": 1,
+        "median": 48000
+      },
+      {
+        "tag": "护肤测评",
+        "count": 1,
+        "median": 48000
+      },
+      {
+        "tag": "有痘痘用芙清",
+        "count": 3,
+        "median": 45000
+      },
+      {
+        "tag": "女生们的暑价",
+        "count": 1,
+        "median": 45000
+      },
+      {
+        "tag": "开学好物",
+        "count": 1,
+        "median": 45000
+      },
+      {
+        "tag": "时尚捕手计划",
+        "count": 2,
+        "median": 39500
+      }
+    ],
+    "top_accounts": [
+      {
+        "account": "@丢掉胖胖",
+        "count": 1,
+        "median": 114000
+      },
+      {
+        "account": "@华小O",
+        "count": 1,
+        "median": 99000
+      },
+      {
+        "account": "@大西米君",
+        "count": 2,
+        "median": 89218
+      },
+      {
+        "account": "@辣辣来撸妆",
+        "count": 1,
+        "median": 77000
+      },
+      {
+        "account": "@崔佳楠",
+        "count": 3,
+        "median": 75000
+      },
+      {
+        "account": "@脑洞少女T",
+        "count": 1,
+        "median": 60000
+      },
+      {
+        "account": "@吴个亿好有钱",
+        "count": 1,
+        "median": 53000
+      },
+      {
+        "account": "@暴躁老弟",
+        "count": 2,
+        "median": 52789
+      },
+      {
+        "account": "@粥粥KOI",
+        "count": 1,
+        "median": 48000
+      },
+      {
+        "account": "@成分配方师文学长",
+        "count": 2,
+        "median": 39500
+      }
+    ]
+  },
+  "quick_compare": {
+    "video_count": [
+      22,
+      247
+    ],
+    "total_likes": [
+      2,
+      2057285
+    ],
+    "median_likes": [
+      0,
+      66
+    ],
+    "zero_rate": [
+      90.9,
+      14.2
+    ],
+    "ratio_total_likes_pct": 0.0
+  },
+  "agent_task": "对比分析「梵玢祛痘精华液」与「祛痘精华液」的抖音搜索视频数据，从流量、标签策略、账号生态、内容方向给出结论与建议。"
+}

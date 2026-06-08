@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>视频合成工作台</title>
+<link rel="stylesheet" href="css/style.css?v=20260521c" />
+</head>
+<body>
+
+<div class="top-bar">
+  <div class="logo">🎬 视频合成工作台</div>
+  <div class="top-actions">
+    <span class="label-sm">字幕:</span>
+    <select id="srtSelect" onchange="onProjectChange()"><option value="">-- 选择 --</option></select>
+    <span class="label-sm">音频:</span>
+    <select id="audioSelect" onchange="onProjectChange()"><option value="">-- 选择 --</option></select>
+    <span class="top-info" id="topInfo">请选择字幕和音频</span>
+  </div>
+</div>
+
+<div class="main">
+
+  <!-- 左栏：段列表 + 规划面板 -->
+  <div class="left-panel">
+    <div class="panel-header"><span>📋 字幕段</span><span class="badge" id="segCount">0</span></div>
+    <div class="seg-list" id="segList">
+      <div class="empty-hint"><div class="icon">📂</div><p>选择字幕 + 音频后<br/>这里显示每条字幕段</p></div>
+    </div>
+    <div class="plan-panel" id="planPanel" style="display:none">
+      <div class="panel-header" style="border-top:1px solid var(--border)"><span>🧠 系统规划</span></div>
+      <div class="plan-content" id="planContent"></div>
+    </div>
+  </div>
+
+  <!-- 中栏：素材池 -->
+  <div class="mid-panel">
+    <div class="panel-header"><span>🖼️ 素材池</span><span class="badge" id="matCount">0</span></div>
+    <div class="mid-content" id="midContent">
+      <div class="empty-hint"><div class="icon">👆</div><p>点击左侧字幕段<br/>上传素材到该段</p></div>
+    </div>
+  </div>
+
+  <!-- 右栏：大预览 -->
+  <div class="right-panel">
+    <div class="panel-header">
+      <span>👁️ 视频预览</span>
+      <div class="preview-actions">
+        <button class="btn-sm" id="btnRenderPreview" onclick="renderRealPreview()" disabled>真实渲染预览</button>
+        <button class="btn-sm" id="btnBuildPlan" onclick="buildRenderPlan()" disabled>生成渲染计划</button>
+        <button class="btn-sm" id="btnExportFull" onclick="exportFullVideo()" disabled>导出完整视频</button>
+      </div>
+    </div>
+    <div class="preview-wrap" id="previewWrap">
+      <div class="preview-frame" id="previewFrame">
+        <video id="realPreviewVideo" class="real-preview-video" controls playsinline></video>
+        <div class="preview-bg" id="previewBg"></div>
+        <div class="preview-materials" id="previewMats"></div>
+        <div class="preview-subtitle" id="previewSub"></div>
+        <div class="preview-watermark">PREVIEW</div>
+        <div class="preview-placeholder" id="previewPH">
+          <div style="font-size:48px;opacity:.2">🎬</div>
+          <p style="font-size:13px;color:#444;margin-top:12px">选择字幕段 + 上传素材<br/>在此预览合成的视频效果</p>
+        </div>
+      </div>
+      <div class="preview-nav">
+        <div class="nav-info" id="navInfo"></div>
+        <div class="nav-btns">
+          <button class="nav-btn" id="btnPrev" onclick="previewPrev()" disabled>◀</button>
+          <button class="nav-btn play" id="btnPlay" onclick="togglePlay()">▶ 播放</button>
+          <button class="nav-btn play" id="btnPlayReal" onclick="playRealPreview()" disabled>▶ 播放成片</button>
+          <button class="nav-btn" id="btnNext" onclick="previewNext()" disabled>▶</button>
+          <button class="nav-btn" id="btnReset" onclick="resetPreview()">↺ 重置</button>
+        </div>
+      </div>
+      <div class="plan-output" id="planOutput"></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="bottom-bar">
+  <span id="statusMsg">就绪 | 选择字幕 + 音频开始</span>
+  <span style="flex:1"></span>
+  <button class="btn-sm ghost" id="btnExportAll" onclick="exportAllMaterials()" disabled>💾 同步项目状态</button>
+  <span class="hotkey">提示：左选段 → 中传图 → 右预览 → 点播放看动效</span>
+</div>
+
+<script src="js/main.js?v=20260521c"></script>
+</body>
+</html>

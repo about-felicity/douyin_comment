@@ -1,0 +1,36 @@
+{
+  "assets": [
+    {
+      "asset_id": "seg_001_asset_001",
+      "segment_id": "seg_001",
+      "file": "大油头.png",
+      "original_file": "大油头.png",
+      "type": "image",
+      "tags": [],
+      "role": "main_visual",
+      "source": "user_upload",
+      "path": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\assets\\segments\\seg_001_大油头稻草头头发塌满头飘雪你是\\assets\\大油头.png",
+      "url": "/assets-static/segments/seg_001_大油头稻草头头发塌满头飘雪你是/assets/大油头.png",
+      "created_at": "2026-05-22 09:16:39",
+      "selected": false,
+      "metadata": {}
+    },
+    {
+      "asset_id": "seg_001_asset_003",
+      "segment_id": "seg_001",
+      "file": "头发塌.png",
+      "original_file": "头发塌.png",
+      "type": "image",
+      "tags": [],
+      "role": "main_visual",
+      "source": "user_upload",
+      "path": "C:\\Users\\AMD\\Desktop\\新建文件夹 (3)\\assets\\segments\\seg_001_大油头稻草头头发塌满头飘雪你是\\assets\\头发塌.png",
+      "url": "/assets-static/segments/seg_001_大油头稻草头头发塌满头飘雪你是/assets/头发塌.png",
+      "created_at": "2026-05-22 09:16:39",
+      "selected": false,
+      "metadata": {}
+    }
+  ]
+}   }
+  ]
+}

@@ -1,0 +1,6 @@
+requests
+py_mini_racer
+openpyxl
+playwright
+anthropic
+python-dotenv

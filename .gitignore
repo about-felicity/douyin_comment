@@ -1,0 +1,41 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# 密钥与登录态（切勿提交）
+.env
+*.env
+!*.env.example
+config/douyin_cookies.json
+config/kuaizi_cookies.json
+**/douyin_cookies.json
+**/kuaizi_cookies.json
+
+# 运行产物（体积大、可本地重新生成）
+outputs/
+debug/
+*.log
+replied_cids.txt
+
+# IDE / 编辑器
+.idea/
+.vscode/
+.cursor/
+*.swp
+
+# 系统
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 调试截图
+debug_*.png
+reply_not_found_*.png
+
+# 媒体缓存（可选，按需取消注释）
+# media/

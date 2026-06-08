@@ -37,5 +37,5 @@ Desktop.ini
 debug_*.png
 reply_not_found_*.png
 
-# 媒体缓存（可选，按需取消注释）
-# media/
+# 媒体缓存（体积大，本地生成）
+media/videos/
